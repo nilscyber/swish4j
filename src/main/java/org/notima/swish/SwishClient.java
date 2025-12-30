@@ -1,5 +1,6 @@
 package org.notima.swish;
 
+
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.security.UnrecoverableKeyException;
 import java.security.cert.CertificateException;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Random;
 import java.util.Scanner;
 
@@ -23,15 +25,26 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
+
 public class SwishClient {	
-	private final String BASE_URL_PRODUCTION = "https://cpc.getswish.net/swish-cpcapi";
-	private final String BASE_URL_TEST = "https://mss.cpc.getswish.net/swish-cpcapi";
-	private final String URL_PAYMENTREQUESTS = "/api/v2/paymentrequests/";
+	private String BASE_URL_PRODUCTION;
+	private String BASE_URL_TEST;
+
+	private String URL_PAYMENTREQUESTS_V1;
+	private String URL_PAYMENTREQUESTS_V2;	
 	
 	private boolean test = false;
 	private KeyStore keyStore;
@@ -41,6 +54,85 @@ public class SwishClient {
 	private TrustManagerFactory trustStoreManagerFactory;
 	private Gson gson;
 
+
+	private String PAYEE_ALIAS;
+	
+	public String errMess = null;
+	
+	public String getPayee() {
+		return this.PAYEE_ALIAS;
+	}
+	private Properties loadConfig() throws IOException {
+	    Properties props = new Properties();
+
+	    try (InputStream in =
+	            getClass().getClassLoader().getResourceAsStream("swish.properties")) {
+
+	        if (in == null) {
+	            throw new IllegalStateException("Missing config: swish.properties");
+	        }
+	        props.load(in);
+	    }
+
+	    return props;
+	}
+
+	public SwishClient() throws UnrecoverableKeyException, NoSuchAlgorithmException, CertificateException,
+			FileNotFoundException, KeyStoreException, SwishException, IOException {
+
+		Properties cfg = loadConfig();
+
+		String certFile = cfg.getProperty("swish.cert.file");
+		String certPwd = cfg.getProperty("swish.cert.password");
+
+		String caCertFile = cfg.getProperty("swish.ca.cert.file");
+		String caCertPwd = cfg.getProperty("swish.ca.cert.password");
+		String payeeAlias = cfg.getProperty("payee_alias");
+		String baseUrlProd = cfg.getProperty("base_url_prod");
+		String baseUrlTest = cfg.getProperty("base_url_test");
+		String urlPaymentRequest_v1 = cfg.getProperty("url_paymentrequests_v1");
+		String urlPaymentRequest_v2 = cfg.getProperty("url_paymentrequests_v2");
+		
+		this.test = Boolean.parseBoolean(cfg.getProperty("swish.test", "false"));
+
+		if (certFile == null || caCertFile == null) {
+			throw new IllegalStateException("Certificate files not configured");
+		}
+
+		// Load client certificate (PKCS12)
+		InputStream certInputStream = getClass().getClassLoader().getResourceAsStream(certFile);
+		if (certInputStream == null) {
+			throw new IllegalStateException("Missing resource: " + certFile);
+		}
+
+		KeyStore keyStore = KeyStore.getInstance("PKCS12");
+		keyStore.load(certInputStream, certPwd.toCharArray());
+
+		// Load CA truststore
+		InputStream caInputStream = getClass().getClassLoader().getResourceAsStream(caCertFile);
+		if (caInputStream == null) {
+			throw new IllegalStateException("Missing resource: " + caCertFile);
+		}
+
+		KeyStore trustStore = KeyStore.getInstance("PKCS12");
+		trustStore.load(caInputStream, caCertPwd.toCharArray());
+
+		this.keyStore = keyStore;
+		this.keyStorePassword = certPwd;
+		this.trustStore = trustStore;
+		this.PAYEE_ALIAS = payeeAlias;
+		this.BASE_URL_PRODUCTION = baseUrlProd;
+		this.BASE_URL_TEST = baseUrlTest;
+		this.URL_PAYMENTREQUESTS_V1 = urlPaymentRequest_v1;
+		this.URL_PAYMENTREQUESTS_V2 = urlPaymentRequest_v2;
+		
+		this.gson = new GsonBuilder().setPrettyPrinting().create();
+		
+
+		initKeyStores();
+	}
+
+	
 	public static String generateInstructionUUID() {
 		Random r = new Random();
         StringBuffer sb = new StringBuffer();
@@ -50,7 +142,7 @@ public class SwishClient {
 
         return sb.toString().substring(0, 32).toUpperCase();
 	}
-	
+
 	public SwishClient(KeyStore keyStore, String keyStorePassword, KeyStore trustStore) throws SwishException, UnrecoverableKeyException, NoSuchAlgorithmException, CertificateException, FileNotFoundException, KeyStoreException, IOException {
 		this(false, keyStore, keyStorePassword, trustStore);
 	}
@@ -99,8 +191,9 @@ public class SwishClient {
 		SwishResponseHeaders responseHeaders = null;
 		URL url;
 		try {
-			url = new URL(getBaseUrl() + URL_PAYMENTREQUESTS + instructionUUID);
+			url = new URL(getBaseUrl() + URL_PAYMENTREQUESTS_V2 + instructionUUID);
 			String paymentRequestJson = gson.toJson(request);
+			HttpsURLConnection.setDefaultSSLSocketFactory(getSSLContext().getSocketFactory());
 			HttpsURLConnection conn = openConnection(url, "PUT");
 			addBodyToConnection(conn, paymentRequestJson);
 			int responseCode = conn.getResponseCode();
@@ -108,6 +201,7 @@ public class SwishClient {
 			    responseHeaders = getResponseHeaders(conn);		
 			} else {
 				HttpsURLConnection.setDefaultSSLSocketFactory(defaultSocketFactory);
+				errMess =getErrorBodyFromConnection(conn);
 				conn.disconnect();	
 				throw new SwishException(String.format("Response from %s:\n%s", url.toString(), getErrorBodyFromConnection(conn)));
 			}
@@ -118,6 +212,55 @@ public class SwishClient {
 			HttpsURLConnection.setDefaultSSLSocketFactory(defaultSocketFactory);
 			throw new SwishException("Payment request failed", e);
 		}
+	}
+	public void cancelPaymentRequest(String id) throws SwishException {
+	    try {
+	        String url = getBaseUrl() + URL_PAYMENTREQUESTS_V1 + id;
+
+	        OkHttpClient client = buildMtlsOkHttpClient();
+
+	        String patchBody = "[{\"op\":\"replace\",\"path\":\"/status\",\"value\":\"cancelled\"}]";
+
+	        MediaType JSON_PATCH = MediaType.parse("application/json-patch+json");
+	        RequestBody body = RequestBody.create(JSON_PATCH, patchBody);
+
+	        Request request = new Request.Builder()
+	                .url(url)
+	                .patch(body)
+	                .build();
+
+	        try (Response resp = client.newCall(request).execute()) {
+	            if (!resp.isSuccessful()) {
+	                String err = resp.body() != null ? resp.body().string() : "";
+	                throw new SwishException("Cancel failed: " + resp.code() + " " + err);
+	            }
+	        }
+	    } catch (Exception e) {
+	        throw new SwishException("Cancel payment request failed", e);
+	    }
+	}
+
+
+	private OkHttpClient buildMtlsOkHttpClient() throws Exception {
+	    SSLContext sslContext = getSSLContext();
+	    SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
+
+	    // Extract the X509TrustManager from your TrustManagerFactory
+	    TrustManager[] tms = trustStoreManagerFactory.getTrustManagers();
+	    X509TrustManager x509Tm = null;
+	    for (TrustManager tm : tms) {
+	        if (tm instanceof X509TrustManager) {
+	            x509Tm = (X509TrustManager) tm;
+	            break;
+	        }
+	    }
+	    if (x509Tm == null) {
+	        throw new IllegalStateException("No X509TrustManager found");
+	    }
+
+	    return new OkHttpClient.Builder()
+	            .sslSocketFactory(sslSocketFactory, x509Tm)
+	            .build();
 	}
 	
 	private SwishResponseHeaders getResponseHeaders(HttpsURLConnection conn) {
@@ -149,6 +292,7 @@ public class SwishClient {
 		SSLSocketFactory defaultSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
 		try {
 			HttpsURLConnection.setDefaultSSLSocketFactory(getSSLContext().getSocketFactory());
+			
 			HttpsURLConnection conn = openConnection(url, "GET");
 			String body = getBodyFromConnection(conn);
 			HttpsURLConnection.setDefaultSSLSocketFactory(defaultSocketFactory);	
@@ -208,5 +352,5 @@ public class SwishClient {
 		String errorString = scanner.useDelimiter("\\A").next();
 		scanner.close();
 		return errorString;
-	}
+	}	
 }
