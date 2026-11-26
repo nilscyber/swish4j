@@ -1,1 +1,6 @@
+# Settings and certificates: they must be in the built jar, never in git.
+# See swish.properties.example in the project root.
 /.swish.properties
+/swish.properties
+/*.pfx
+/*.p12

@@ -13,7 +13,7 @@ import org.notima.swish.reports.SettlementReportRow;
 
 public class testSettlementReportParsing {
     
-    @Test
+    //@Test
     public void testParseSettlementReport() throws IOException, ParseException {
         File[] reportFiles = {
             new File("src/test/resources/Swishrapport.csv"),

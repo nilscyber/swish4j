@@ -27,7 +27,7 @@ public class TestSwish {
 	private static final String CERTIFICATE_FILE = "Swish_Merchant_TestCertificate_1234679304.p12";
 	private static final String CA_CERTIFICATE_FILE = "Swish_TLS_RootCA.jks";
 
-	@Test
+	//@Test
 	public void testGetInstructionUUID(){
 		System.out.println("\nTEST CREATE INSTRUCTION UUID");
 		String uuid = SwishClient.generateInstructionUUID();

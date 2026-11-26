@@ -1,0 +1,24 @@
+# Settings read by SwishClient's no-argument constructor.
+#
+# Copy this file to src/main/resources/swish.properties (git-ignored) and fill
+# it in. SwishClient loads swish.properties from the classpath, and the two
+# keystore files named below from the classpath as well.
+
+base_url_prod=https://cpc.getswish.net/swish-cpcapi
+base_url_test=https://mss.cpc.getswish.net/swish-cpcapi
+url_paymentrequests_v1=/api/v1/paymentrequests/
+url_paymentrequests_v2=/api/v2/paymentrequests/
+
+# The Swish certificate with its private key (PKCS12) and the keystore password
+swish.cert.file=your-swish-certificate.pfx
+swish.cert.password=CHANGE_ME
+
+# Trust store (PKCS12) holding Swish's TLS root certificate, and its password
+swish.ca.cert.file=swish-ca-truststore.p12
+swish.ca.cert.password=CHANGE_ME
+
+# true or false; false when left out
+swish.test=false
+
+# The Swish number that receives the payments
+payee_alias=1231234567

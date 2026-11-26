@@ -1,1 +1,4 @@
 /GEUT_CSVSWISH_HANDSESS.csv
+# Real certificates and trust stores used for local tests
+/*.pfx
+/swish-ca-truststore*.p12
